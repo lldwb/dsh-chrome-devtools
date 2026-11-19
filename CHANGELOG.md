@@ -2,6 +2,19 @@
 
 本文件记录 `dsh-chrome-devtools` 的所有重要变更。
 
+## 0.0.11 — 2026-11-19
+
+适配 DSH `0.1.2-rc.5`：删除设置页 RPC 路由上 master-only 的 `auth: 'required'` 死配置。
+
+- **变更**：`lib/settings.mjs` 的 `/dsh-chrome-devtools` prefix 路由不再写路由级 `auth`。
+  rc.5 的 `WebRoute`（`packages/host/webserver/src/index.ts`）没有 `auth` 字段，
+  `register()` 会对未知键静默忽略——写了就是死配置；「rc.3 起默认 required」的说法
+  只对 master 基线成立，已一并修正注释。
+- **认证语义不变**：handler 内继续 `connection.admit(req)`，它是 rc.5 上唯一的准入判断
+  （`PeerAdmission` = `{peer}` | `{rejection: 401|403}`，保留 401/403 处理）。
+- **验证**：`test/settings.test.mjs` 断言改为锁住「路由上不携带 auth 键」；
+  单测 `node --test "test/**/*.test.mjs"` → **313/313 通过**（桌面 Node v24.21.0）。
+
 ## 0.0.10 — 2026-11-14
 
 适配 DSH `0.1.2-rc.3`：设置页 RPC 路由显式声明 `auth: 'required'`（向后兼容 rc.2）。

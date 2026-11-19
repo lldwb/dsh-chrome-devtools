@@ -757,9 +757,10 @@ test('installRpcChannel 同时 inject connection 与 webServer，并注册 prefi
   assert.equal(state.effects, 1);
   assert.equal(state.registered.kind, 'prefix');
   assert.equal(state.registered.path, RPC_CHANNEL);
-  // DSH 0.2.2-rc.3 起 WebServer 路由 auth 默认就是 required；这里锁住「显式写出来」，
-  // 避免以后有人删掉它而让这条设置页通道静默退回依赖默认值。
-  assert.equal(state.registered.auth, 'required');
+  // 目标版本 DSH 0.2.2-rc.5 的 WebRoute 没有 auth 字段（master-only 机制，
+  // rc.5 的 register() 会静默忽略）；这里锁住「路由上不携带死配置」，
+  // 准入由 handler 内的 connection.admit 负责。
+  assert.equal('auth' in state.registered, false);
   assert.equal(RPC_CHANNEL, '/dsh-chrome-devtools');
   assert.equal(typeof state.registered.handler, 'function');
 });
