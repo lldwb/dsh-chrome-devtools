@@ -33,7 +33,9 @@ npm install
 # 3) 重启 DeepSeek Harness（Loader 按 URL 缓存模块，改代码/新装插件都要重启）
 ```
 
-装好后，任意模式的 agent 都会多出一组 `browser_*` 工具，并且「设置 → 插件 → Chrome 浏览器」里出现配置页。
+装好后，「设置 → 插件 → Chrome 浏览器」里出现配置页，并且任意模式的 agent 都能用一组
+`browser_*` 工具。**0.2.0 起这些工具默认是按需的**：模型先加载 `browser-automation`
+skill，工具从下一步出现（见下方「工具改为按需加载」）。
 
 ## 工具
 
@@ -65,9 +67,37 @@ npm install
 `slim` 模式（配置项 `toolset: "slim"`）只注册 `browser_status` / `browser_connect` / `browser_navigate` /
 `browser_screenshot` / `browser_ping` 五个，对应 `chrome-devtools-mcp --slim`。
 
+## 0.2.0：工具改为「按需加载」（skill 门控）
+
+**默认行为变了**：22 个 `browser_*` 工具**平时不在模型工具表里**，模型加载本插件自带的
+`browser-automation` skill 后，工具从**下一个模型步**才出现。
+
+- 为什么：这 22 个工具的 `name + description + parameters` 合计约 **1.55 万字符**
+  （参数 schema 约 7 千、描述约 8 千），每请求都带；而浏览器自动化是"任务需要才用"的
+  情境型能力。DSH 没有插件级"常驻/按需"开关，官方支持的做法就是工具级 skill 门控
+  （`tools.register(def, { when })`，官方 `dsh-tool-office` 同款）。
+
+**怎么触发**（三个来源任一即可，之后的会话内一直有效）：
+
+1. 模型自己判断需要浏览器能力时调 `skill({ name: "browser-automation" })`；
+2. 用户在输入框里 `/browser-automation` 斜杠调用；
+3. resume / fork 之后：请求头里已经声明过本插件工具就会自动放行（内存标记会丢，靠这个兜底）；
+   若工具仍不见，再加载一次 skill 即可。
+
+**怎么关（恢复常驻）**：把该行 config 的 `onDemand` 设为 `false`（`cordis.patch.yml` 里改，
+或在 profile 层覆盖该行配置），然后**重载插件（重启 dsh）**——工具的 `when` 判定在注册时确定，
+这个开关不像其它配置那样保存即生效。
+
+**边界 / fail-open**：`minimal` 这类**没有 `skill` 工具**的模式不门控，工具照旧常驻
+（判据是 `ctx.tools.get('skill', agent)`：该 agent 自己 scope 的可见集）。否则门控等于把
+工具永久藏起来。另外 `slim` 工具集同样受门控。
+
+> 写脚本/调试时注意：加载 skill 之前调 `browser_*` 会得到 `Error: unknown tool "browser_status"`，
+> 这不是插件坏了，是工具还没出现。
+
 ## 配置
 
-设置页里每个字段都可改、保存即生效：
+设置页里每个字段都可改、保存即生效（`onDemand` 除外，见上一节）：
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
@@ -85,6 +115,7 @@ npm install
 | `screenshotDir` | 空 | 截图目录（空 = `$DSH_HOME/chrome-devtools/screenshots`） |
 | `connectTimeoutMs` | `15000` | 连接超时 |
 | `actionTimeoutMs` | `10000` | 单个动作超时 |
+| `onDemand` | `true` | 按需门控：`true` = 加载 `browser-automation` skill 后工具才出现；`false` = 常驻（改完需重载插件） |
 
 ## 复用当前浏览器（方案 B）怎么开
 
@@ -126,6 +157,11 @@ Node 22/24 内置的全局 `WebSocket` 构造函数是 `new WebSocket(url, proto
 
 **Q：`browser_status` 显示 `CONNECT_FAILED` / `NO_DEBUG_ENDPOINT`？**
 方案 B 需要 Chrome 144+ 且已在 `chrome://inspect/#remote-debugging` 允许调试；否则改用方案 A（全新浏览器）或方案 C。
+
+**Q：为什么调用 `browser_status` 报 `Error: unknown tool "browser_status"`？**
+0.2.0 起工具默认按需：先加载 `browser-automation` skill（模型调 `skill` 工具，或用户
+`/browser-automation`），工具从下一步出现。想让工具一直可见就把 `onDemand` 设为 `false`
+并重载插件。详见上方「工具改为按需加载」。
 
 **Q：为什么截图不直接返回图片？**
 截图落盘并返回路径，用 dsh 的 `read_image` 打开即可。这样不会把 base64 塞进上下文。
@@ -171,6 +207,19 @@ Node 22/24 内置的全局 `WebSocket` 构造函数是 `new WebSocket(url, proto
     → `browser_disconnect(closeBrowser:false)` 后用户浏览器保持运行。
 - **设置页 UI 回归**：web 沙箱 + headless Chrome 打开「设置 → 插件 → Chrome 浏览器」，切换方案、点「测试连接」验证
   RPC 通道（非 405）与状态/探测区渲染。
+
+### 0.2.0 按需门控回归（2026-11-24）
+
+- **离线单测**：`node --test "test/**/*.test.mjs"` → **325 pass / 0 fail**（原 313 + 新增 12，
+  见 `test/on-demand.test.mjs`）。
+- **devkit headless 沙箱真实 Loader 三步回归**（`ondemand-chrome-devtools`：`create`/`install`
+  exit 0 → `compose` 合成树出现 `- id: chrome-devtools` / `name: dsh-chrome-devtools` /
+  `onDemand: true` → `run`）：
+  - ① 加载技能前直接调用 `browser_status` → `Error: unknown tool "browser_status"`；
+  - ② `skill({ name: "browser-automation" })` → 返回 `<skill_content name="browser-automation">`；
+  - ③ 下一步再调 `browser_status` → **真实执行成功**，返回 `⚪ 未连接` + 四方案探测结果
+    （launch ✅ / auto-connect ✅ 当前 / browser-url ❌ / ws-endpoint ❌）。
+- **交付前自检**：`node test/lead-release-check.mjs` 全绿（工具数 22、版本与 CHANGELOG 一致）。
 
 ### DSH 0.2.2-rc.1 回归（2026-11-06）
 

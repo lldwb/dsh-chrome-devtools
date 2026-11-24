@@ -50,6 +50,7 @@ const CONFIG_KEYS = [
   'screenshotDir',
   'connectTimeoutMs',
   'actionTimeoutMs',
+  'onDemand',
 ];
 
 /** 契约 §5.1 的默认值。 */
@@ -68,6 +69,7 @@ const CONFIG_DEFAULTS = {
   screenshotDir: '',
   connectTimeoutMs: 15_000,
   actionTimeoutMs: 10_000,
+  onDemand: true,
 };
 
 /** 造一个 volatile 引用（schemastery `.volatile()` 在 apply 里的实际形态）。 */
@@ -79,7 +81,7 @@ function liveRef(value) {
 
 test('Config 声明了契约 §5.1 的全部字段，且与 cordis.patch.yml 的键一一对应', () => {
   assert.deepEqual(Object.keys(Config.dict).sort(), CONFIG_KEYS.slice().sort());
-  assert.equal(Object.keys(Config.dict).length, 14);
+  assert.equal(Object.keys(Config.dict).length, 15);
 });
 
 test('Config 的每个字段都是 .volatile()（否则设置页看不到、保存也不生效）', () => {
@@ -103,6 +105,7 @@ test('Config 的字段类型与默认值与契约 §5.1 一致', () => {
   assert.equal(Config.dict.screenshotDir.type, 'string');
   assert.equal(Config.dict.connectTimeoutMs.type, 'number');
   assert.equal(Config.dict.actionTimeoutMs.type, 'number');
+  assert.equal(Config.dict.onDemand.type, 'boolean');
 
   for (const key of CONFIG_KEYS) {
     assert.equal(Config.dict[key].meta.default, CONFIG_DEFAULTS[key], `${key} 默认值不对`);
@@ -192,6 +195,7 @@ test('resolveOptions 读取普通值并保留用户设置', () => {
     screenshotDir: 'C:/tmp/shots',
     connectTimeoutMs: 3000,
     actionTimeoutMs: 2500,
+    onDemand: false,
   });
   assert.deepEqual(options, {
     scheme: 'browser-url',
@@ -208,6 +212,7 @@ test('resolveOptions 读取普通值并保留用户设置', () => {
     screenshotDir: 'C:/tmp/shots',
     connectTimeoutMs: 3000,
     actionTimeoutMs: 2500,
+    onDemand: false,
   });
 });
 
@@ -223,6 +228,7 @@ test('resolveOptions 兼容 volatile 引用（设置页保存后的形态）', (
     toolset: liveRef('slim'),
     connectTimeoutMs: liveRef(9000),
     actionTimeoutMs: liveRef(4000),
+    onDemand: liveRef(false),
   });
   assert.equal(options.scheme, 'ws-endpoint');
   assert.equal(options.browserUrl, 'http://127.0.0.1:9444');
@@ -234,6 +240,7 @@ test('resolveOptions 兼容 volatile 引用（设置页保存后的形态）', (
   assert.equal(options.toolset, 'slim');
   assert.equal(options.connectTimeoutMs, 9000);
   assert.equal(options.actionTimeoutMs, 4000);
+  assert.equal(options.onDemand, false);
 });
 
 test('resolveOptions 兼容 (ctx, config) 两参形态（与其它插件的调用习惯一致）', () => {
@@ -251,6 +258,7 @@ test('resolveOptions 对非法值回落到默认值，不抛错', () => {
     toolset: 'tiny',
     connectTimeoutMs: -5,
     actionTimeoutMs: 'abc',
+    onDemand: 'no',
   });
   assert.equal(options.scheme, 'auto-connect');
   assert.equal(options.browserUrl, DEFAULT_BROWSER_URL);
@@ -259,6 +267,7 @@ test('resolveOptions 对非法值回落到默认值，不抛错', () => {
   assert.equal(options.toolset, 'full');
   assert.equal(options.connectTimeoutMs, 15_000);
   assert.equal(options.actionTimeoutMs, 10_000);
+  assert.equal(options.onDemand, true);
 });
 
 test('resolveOptions 把超时取整，避免表单里出现小数', () => {

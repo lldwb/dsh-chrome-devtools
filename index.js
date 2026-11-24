@@ -20,6 +20,11 @@
  *
  * - 工具：`lib/tools.mjs` 的 `buildTools()`，按 `toolset` 过滤后注册到 `ctx.tools`。
  *   行是全局插入的，所以**任何模式的 agent 都能用浏览器工具**。
+ * - **按需门控（0.2.0 起）**：22 个工具默认**不进**模型工具表，模型加载本插件自带的
+ *   `browser-automation` skill 后从下一步出现（`tools.register(def, { when })`）。
+ *   理由：22 个工具的 schema 约 1.5 万字符，浏览器自动化是「任务需要才用」的情境型能力，
+ *   不该出现在每次请求里。`onDemand: false` 回到常驻；没有 `skill` 工具的模式
+ *   （`minimal` 等）fail-open，保持常驻。
  * - 配置：`lib/config.mjs` 的 schemastery `Config`，字段全部 `.volatile()`（设置页可改）。
  * - 设置页：`client.js`（浏览器半）自己画，Host 半用 `settings.configure({auto:false})` 关掉自动页，
  *   并提供 `lib/settings.mjs` 的 RPC 通道。
@@ -32,6 +37,7 @@
 import { Config, resolveOptions } from './lib/config.mjs';
 import { BrowserManager } from './lib/connection.mjs';
 import { installRpcChannel } from './lib/settings.mjs';
+import { SKILL_DEFINITION, SKILL_NAME } from './lib/skill.mjs';
 import { buildTools } from './lib/tools.mjs';
 
 /** Cordis 插件名（Loader 诊断用）。 */
@@ -63,6 +69,61 @@ const SLIM_TOOLS = new Set([
 ]);
 
 /**
+ * 按需门控：工具默认不进模型工具表，加载本插件自带 skill 后从下一步出现。
+ *
+ * 三个来源都算已激活：
+ *  1. 模型用 `skill` 工具加载了 `SKILL_NAME`（观察 `tools/result`）；
+ *  2. 用户 `/browser-automation` 斜杠调用（`session/event` 的 `skill-invocation`）；
+ *  3. 会话历史里已经声明过本插件工具 —— resume / fork 后内存标记会丢，靠请求头兜底。
+ *
+ * **fail-open**：该 agent 看不到 `skill` 工具时（例如 minimal 模式）不门控 ——
+ * 那些模式没有加载技能的入口，门控等于把工具永久藏起来。判据用
+ * `ctx.tools.get('skill', agent)`（该 agent 自己 scope 的可见集），而不是
+ * `ctx.get('skills')`（宿主平面看不到 preset 内注册的服务）。
+ *
+ * 注意：`when` 每步都会执行，只能读状态，不能做异步/注册/工具调用。
+ *
+ * @param {object} ctx Cordis 上下文。
+ * @param {string[]} toolNames 本插件的工具名（历史声明兜底 + 全部工具）。
+ * @param {boolean} enabled 配置开关；false 时返回 undefined 表示常驻。
+ * @returns {((context: { agent?: object }) => boolean) | undefined} `when` 判定。
+ */
+function createToolGate(ctx, toolNames, enabled) {
+  if (!enabled) return undefined;
+
+  /** 已加载过本插件 skill 的 agent。 */
+  const marked = new WeakSet();
+
+  ctx.on?.('tools/result', (exec, result) => {
+    if (exec?.agent === undefined || exec.name !== 'skill' || result?.isError === true) return;
+    const args = exec.arguments;
+    if (args !== null && typeof args === 'object' && args.name === SKILL_NAME) marked.add(exec.agent);
+  });
+
+  ctx.on?.('session/event', (session, event) => {
+    if (event?.type !== 'user/message') return;
+    const source = event.data?.source;
+    if (source?.kind !== 'skill-invocation' || source.name !== SKILL_NAME) return;
+    const agent = ctx.get?.('agents')?.get?.(session?.id);
+    if (agent?.session === session) marked.add(agent);
+  });
+
+  ctx.on?.('agent/disposed', ({ agent }) => marked.delete(agent));
+
+  return ({ agent }) => {
+    if (agent === undefined) return true;
+    // 没有 skill 加载器的模式：不门控（保持常驻）。
+    if (ctx.tools?.get?.('skill', agent) === undefined) return true;
+    if (marked.has(agent)) return true;
+    try {
+      return agent.session?.requestHeader?.()?.tools?.some((tool) => toolNames.includes(tool.name)) === true;
+    } catch {
+      return false;
+    }
+  };
+}
+
+/**
  * 安装插件。
  *
  * @param {object} ctx - Cordis 插件上下文。
@@ -72,19 +133,35 @@ export function apply(ctx, config) {
   const logger = ctx.logger;
   const manager = new BrowserManager(() => resolveOptions(config), logger);
 
-  // 1) 工具注册。toolset 在注册时读取一次：切换到 slim 需要重启应用（README 里写明）。
-  //    工具定义只依赖注入进来的 deps，不读全局状态，便于单测。
+  // 工具定义只依赖注入进来的 deps，不读全局状态，便于单测。
+  // toolset 在注册时读取一次：切换到 slim 需要重启应用（README 里写明）。
+  const options = resolveOptions(config);
+  const definitions = buildTools({
+    manager,
+    getConfig: () => resolveOptions(config),
+    logger,
+  });
+  const selected =
+    options.toolset === 'slim' ? definitions.filter((definition) => SLIM_TOOLS.has(definition.name)) : definitions;
+
+  // 按需门控：22 个工具默认不进模型工具表（每请求省的 schema 约 1.5 万字符），
+  // 加载本插件自带的 `browser-automation` skill 后从下一步出现。
+  // `onDemand: false` 或该模式没有 `skill` 工具时，判定恒真 = 老行为（常驻）。
+  const gate = createToolGate(
+    ctx,
+    selected.map((definition) => definition.name),
+    options.onDemand,
+  );
+
+  // 1) 工具注册（带 `when` = 按需；不带 = 常驻）。
   ctx.effect(() => {
-    const options = resolveOptions(config);
-    const definitions = buildTools({
-      manager,
-      getConfig: () => resolveOptions(config),
-      logger,
-    });
-    const selected =
-      options.toolset === 'slim' ? definitions.filter((definition) => SLIM_TOOLS.has(definition.name)) : definitions;
-    const disposers = selected.map((definition) => ctx.tools.register(definition));
-    logger?.debug?.(`[chrome-devtools] 已注册 ${selected.length} 个工具（toolset=${options.toolset}）`);
+    const disposers = selected.map((definition) =>
+      ctx.tools.register(definition, gate === undefined ? {} : { when: gate }),
+    );
+    logger?.debug?.(
+      `[chrome-devtools] 已注册 ${selected.length} 个工具（toolset=${options.toolset}，`
+        + `${gate === undefined ? '常驻' : '按需：加载 skill 后出现'}）`,
+    );
     return () => {
       for (const dispose of disposers.splice(0)) {
         try {
@@ -96,7 +173,17 @@ export function apply(ctx, config) {
     };
   }, 'chrome-devtools: tools');
 
-  // 2) 设置页策略：关掉自动生成页，改由 client.js 自己画（见 lib/settings.mjs 的 RPC）。
+  // 2) 随插件的 skill：让模型知道「何时该用、怎么用、什么时候别用」。
+  //    skills 服务是可选的——没有它的 profile 里工具照常能用，只是少了这份说明书。
+  //    注册在任何模式都可做；本插件没有 skill 服务的部署里这次 inject 不会回调。
+  ctx.inject?.(['skills'], (skillsCtx) => {
+    skillsCtx.effect(
+      () => skillsCtx.skills.register(SKILL_DEFINITION),
+      'chrome-devtools: skill',
+    );
+  });
+
+  // 3) 设置页策略：关掉自动生成页，改由 client.js 自己画（见 lib/settings.mjs 的 RPC）。
   ctx.inject?.(['settings'], (settingsCtx) => {
     settingsCtx.effect(
       () => settingsCtx.settings.configure({ auto: false }, ctx.fiber),
@@ -104,10 +191,10 @@ export function apply(ctx, config) {
     );
   });
 
-  // 3) 浏览器半使用的 RPC 通道（status / probe / connect / disconnect）。
+  // 4) 浏览器半使用的 RPC 通道（status / probe / connect / disconnect）。
   installRpcChannel(ctx, config, manager);
 
-  // 4) 生命周期：插件卸载时释放连接、关掉本插件启动的 Chrome。
+  // 5) 生命周期：插件卸载时释放连接、关掉本插件启动的 Chrome。
   ctx.effect(
     () => () => {
       void manager.dispose();
@@ -115,5 +202,8 @@ export function apply(ctx, config) {
     'chrome-devtools: lifecycle',
   );
 
-  logger?.info?.('[chrome-devtools] 已加载：浏览器工具就绪（scheme 见设置页或 browser_status）');
+  logger?.info?.(
+    `[chrome-devtools] 已加载：${selected.length} 个浏览器工具`
+      + `（${gate === undefined ? '常驻' : `按需：加载 skill "${SKILL_NAME}" 后出现`}；scheme 见设置页或 browser_status）`,
+  );
 }

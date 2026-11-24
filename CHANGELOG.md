@@ -2,6 +2,50 @@
 
 本文件记录 `dsh-chrome-devtools` 的所有重要变更。
 
+## 0.1.0 — 2026-11-24
+
+### 工具改为「按需加载」（skill 门控）
+
+22 个 `browser_*` 工具**平时不进模型工具表**，模型加载本插件自带的 `browser-automation`
+skill 后，从**下一个模型步**出现。动机：22 个工具的 `name + description + parameters`
+合计约 **1.55 万字符**（参数 schema 约 7 千，描述约 8 千），每请求都带；浏览器自动化是
+"任务需要才用"的情境型能力。DSH 没有插件级常驻/按需开关，官方支持的做法是工具级 skill
+门控（`ctx.tools.register(def, { when })`，随附 `dsh-tool-office` 同款）。
+
+- **新增 skill**：`lib/skill.mjs`（`ctx.skills.register` 注册 `browser-automation`）+
+  `lib/skill-content.md`（正文：四种连接方案的取舍、`snapshot → selector → 动作 → 截图`
+  主流程、`isolated`/登录态边界、console/network 排障、常见坑、安全边界）。正文 4 千余字符，
+  低于 8192 的修剪阈值。
+- **激活判据三条**：模型用 `skill` 工具加载本技能 / 用户 `/browser-automation` 斜杠调用 /
+  resume·fork 后请求头里已声明过本插件工具（内存标记丢失时的兜底）。
+- **fail-open**：该 agent 看不到 `skill` 工具时（如 `minimal` 模式）不门控，工具照旧常驻。
+  判据用 `ctx.tools.get('skill', agent)`（agent 自己 scope 的可见集）；
+  **不能**用 `ctx.get('skills')`——skill 服务在 web 组合里是 preset scope，宿主平面看不到。
+- **新增配置 `onDemand`**（默认 `true`）：设 `false` 恢复常驻（老行为）。这个字段只在
+  **插件加载时**读一次（工具 `when` 判定在注册时确定），所以改完需要重载插件（重启 dsh）。
+  `cordis.patch.yml` 的 config 已写全并加注释。
+- **`toolset: "slim"` 同样受门控**：slim 下只注册 5 个核心工具，加载 skill 后出现。
+- **`package.json` 的 `files` 补 `lib/*.md`**——skill 正文是 `lib/skill-content.md`，
+  原 files 只收录 `lib/*.mjs`，发布形态下会漏掉正文。
+- 设置页（`client.js`）与 RPC 通道**未改动**：门控只在 Host 侧的工具注册上。
+
+### 不兼容点
+
+- 默认行为变化：以前任何会话一开就能看到 `browser_*` 工具；现在需要先加载
+  `browser-automation` skill（或把 `onDemand` 设为 `false`）。
+
+### 验证
+
+- 单测：`node --test "test/**/*.test.mjs"` → **325 pass / 0 fail**（原 313 + 新增 12）。
+  新增 `test/on-demand.test.mjs` 覆盖：默认门控 / 加载后放行 / 别的 skill 不放行 /
+  失败的 skill 调用不放行 / 斜杠调用 / resume 兜底（含 requestHeader 抛错）/
+  fail-open / `onDemand:false` / slim / Config 默认值。
+- devkit headless 沙箱真实 Loader 三步回归（`ondemand-chrome-devtools`）：
+  ① 加载技能前直接调 `browser_status` → `Error: unknown tool "browser_status"`；
+  ② `skill({name:"browser-automation"})` → 返回 `<skill_content name="browser-automation">`；
+  ③ 下一步再调 `browser_status` → **真实执行成功**，返回未连接 + 四方案探测结果。
+- `node test/lead-release-check.mjs`：交付前自检全绿（工具数 22、版本与 CHANGELOG 一致）。
+
 ## 0.0.11 — 2026-11-19
 
 适配 DSH `0.1.2-rc.5`：删除设置页 RPC 路由上 master-only 的 `auth: 'required'` 死配置。

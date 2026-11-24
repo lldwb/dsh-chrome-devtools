@@ -39,6 +39,8 @@ const expectedFiles = [
   'lib/page.mjs',
   'lib/observe.mjs',
   'lib/tools.mjs',
+  'lib/skill.mjs',
+  'lib/skill-content.md',
 ];
 for (const rel of expectedFiles) {
   if (!fs.existsSync(path.join(root, rel))) failures.push(`缺少文件: ${rel}`);
@@ -142,6 +144,7 @@ for (const field of [
   'screenshotDir',
   'connectTimeoutMs',
   'actionTimeoutMs',
+  'onDemand',
 ]) {
   if (!patch.includes(`${field}:`)) failures.push(`cordis.patch.yml 缺字段 ${field}（id 定向 patch 会整块替换 config）`);
 }

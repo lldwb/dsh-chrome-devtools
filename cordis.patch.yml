@@ -7,6 +7,16 @@
 #
 # 默认 scheme 选 auto-connect：本机实测「用户正在用的 Chrome」已经可以通过
 # DevToolsActivePort 直连，能保留登录态；不可用时插件会明确报错并提示改用 launch。
+#
+# 按需门控（0.2.0 起默认开）：
+#   onDemand: true   —— 22 个 browser_* 工具平时**不进**模型工具表，模型加载本插件自带的
+#                      `browser-automation` skill 后从**下一个模型步**出现。每请求省下约
+#                      1.5 万字符的 schema。加载方式：模型调 `skill({ name: "browser-automation" })`，
+#                      或用户在输入框里 `/browser-automation`。
+#   onDemand: false  —— 回到老行为：工具常驻，任何会话一开就能看到/调用。
+#                      改这个字段需要重载插件（重启 dsh）才生效：工具的 `when` 判定在注册时确定。
+#   没有 `skill` 工具的模式（如 minimal）自动 fail-open，工具保持常驻——那些模式没有加载
+#   技能的入口，门控等于把工具永久藏起来。
 - insert:
     - id: chrome-devtools
       name: dsh-chrome-devtools
@@ -25,3 +35,4 @@
         screenshotDir: ''
         connectTimeoutMs: 15000
         actionTimeoutMs: 10000
+        onDemand: true
