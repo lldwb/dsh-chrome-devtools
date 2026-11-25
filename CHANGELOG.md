@@ -2,6 +2,18 @@
 
 本文件记录 `dsh-chrome-devtools` 的所有重要变更。
 
+## 0.1.1 — 2026-11-25
+
+### 文档：README 补「加载方式」标记（devkit 约定 §10.0）
+
+纯文档改动，无行为变化：README 顶部新增「加载方式」一节，写明 按需（skill 门控）；
+并补上 skill 入口与 `onDemand: false` 退路（或常驻理由）。标记行原文：
+
+```text
+加载方式：按需（skill: `browser-automation`；入口：`skill` 工具 / `/browser-automation`；关闭：该行 config 设 `onDemand: false`）
+```
+
+
 ## 0.1.0 — 2026-11-24
 
 ### 工具改为「按需加载」（skill 门控）

@@ -18,6 +18,13 @@
 > 默认方案是 **B（auto-connect）**：本机实测只要 Chrome 144+ 且在 `chrome://inspect/#remote-debugging` 里允许过远程调试，
 > 插件就能读到用户 profile 下的 `DevToolsActivePort` 并直连——不用重启浏览器，也不用带任何调试参数。
 
+## 加载方式
+
+加载方式：按需（skill: `browser-automation`；入口：`skill` 工具 / `/browser-automation`；关闭：该行 config 设 `onDemand: false`）
+
+> 加载方式是 DSH 插件开发的**必答项**（工作区约定 §10.0）：按需的必须有 skill 入口与
+> `onDemand: false` 退路，常驻的必须写理由。这条标记行供人工审阅与将来做门禁。
+
 ## 安装
 
 插件是标准的 dsh bundle（`dsh.bundle.patch`），Host 半注册工具，Client 半画设置页。
