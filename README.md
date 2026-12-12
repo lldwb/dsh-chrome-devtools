@@ -24,10 +24,10 @@
 3. resume / fork 之后，请求头里若已声明过本插件工具会自动放行（内存标记会丢，靠这个兜底）；工具仍不见就再加载一次 skill。
 
 恢复常驻：把该行 config 的 `onDemand` 设为 `false`（`cordis.patch.yml` 里改，或在 profile 层覆盖该行配置），
-然后**重载插件（重启 dsh）**——工具的 `when` 判定在注册时确定，这个开关不像其它配置那样保存即生效。
+然后**重载插件（重启 dsh）**——可见性视图在插件加载时建立，这个开关不像其它配置那样保存即生效。
 
-边界：没有 `skill` 工具的模式（如 `minimal`）不门控，工具照旧常驻，否则门控等于把工具永久藏起来；
-判据是该 agent 自己 scope 的可见集（`ctx.tools.get('skill', agent)`）。`slim` 工具集同样受门控。
+边界：没有 `skill` 工具的模式（如 `minimal`）不门控，工具照旧常驻，否则限制可见性等于把工具永久藏起来；
+判据是该 Agent 自己 scope 的可见集（`ctx.tools.get('skill', agent)`）。`slim` 工具集同样受门控。
 
 ## 安装
 
@@ -149,7 +149,7 @@ Node 内置的全局 `WebSocket` 构造函数是 `new WebSocket(url, protocols)`
 | `screenshotDir` | 空 | 截图目录（空 = `$DSH_HOME/chrome-devtools/screenshots`） |
 | `connectTimeoutMs` | `15000` | 连接超时 |
 | `actionTimeoutMs` | `10000` | 单个动作超时 |
-| `onDemand` | `true` | 按需门控：`true` = 加载 `browser-automation` skill 后工具才出现；`false` = 常驻（改完需重载插件） |
+| `onDemand` | `true` | 按需工具层：`true` = 加载 `browser-automation` skill 后工具才出现；`false` = 常驻（改完需重载插件） |
 
 按 id 定向的 patch 会**整块替换** `config`、不做深合并，所以在 profile 层覆盖该行时要把全部字段重述一遍
 （`cordis.patch.yml` 里已经写全）。

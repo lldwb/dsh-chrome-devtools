@@ -1,15 +1,17 @@
 /**
- * 按需门控的离线测试（0.2.0）。
+ * 按需工具层的离线测试（0.3.0-rc.1 起改用 AgentToolRegistry 语义）。
  *
+ * 0.3.0 移除了 `ctx.tools.register(def, { when })`（见 dsh 升级指南
+ * `tool-registry-roots`），按需工具改为「把工具放进一层，按 Agent 重算可见集」。
  * 覆盖九件事（对应施工说明 §2.4 的验收项）：
- *  1. 默认 `onDemand: true` → 22 个工具注册都带 `when`；
- *  2. 模型用 `skill` 工具加载本插件技能后，该 agent 的工具变为可用；
- *  3. 加载别的 skill 不放行；失败的 `skill` 调用不放行；
+ *  1. 默认 `onDemand: true` → 不逐个注册，而是 `ctx.tools.include(view)` 一层（22 个工具）；
+ *  2. 模型用 `skill` 工具加载本插件技能后，该 Agent 的工具变为可用；
+ *  3. 加载别的 skill 不放行；失败的 `skill` 调用不放行；非 skill 工具调用不放行；
  *  4. 用户 `/browser-automation` 斜杠调用（session/event 的 skill-invocation）同样放行；
  *  5. resume / fork 兜底：请求头里已声明过本插件工具 → 放行；
  *  6. fail-open（该模式看不到 `skill` 工具）→ 保持常驻；
- *  7. `onDemand: false` → 注册不带 `when`（老行为常驻）；
- *  8. `slim` 工具集：只注册 5 个，且同样带门控；
+ *  7. `onDemand: false` → 逐个常驻注册；
+ *  8. `slim` 工具集：只 5 个，且同样受门控；
  *  9. Config / resolveOptions 的默认值：默认 true、显式 false 才关、垃圾值按默认开。
  *
  * 绝不启动真实 Chrome：`apply()` 里的 BrowserManager 是懒连接的，这里只挂载、不调用工具。
@@ -33,6 +35,7 @@ import { apply } from '../index.js';
  */
 function mount(options = {}) {
   const registrations = [];
+  const includes = [];
   const handlers = new Map();
   const effects = [];
   const skills = [];
@@ -42,11 +45,20 @@ function mount(options = {}) {
   const base = {
     logger: { info: () => undefined, warn: () => undefined, debug: () => undefined },
     tools: {
-      register(tool, registrationOptions = {}) {
-        registrations.push({ tool, options: registrationOptions });
+      /** 0.3.0 起签名只有一个参数（注册选项 `{ when }` 已移除）。 */
+      register(tool) {
+        registrations.push({ tool });
         return () => {
           const index = registrations.findIndex((entry) => entry.tool === tool);
           if (index >= 0) registrations.splice(index, 1);
+        };
+      },
+      /** 0.3.0 的按需机制：把一层视图挂进本 scope。 */
+      include(view) {
+        includes.push(view);
+        return () => {
+          const index = includes.indexOf(view);
+          if (index >= 0) includes.splice(index, 1);
         };
       },
       get(name) {
@@ -70,11 +82,12 @@ function mount(options = {}) {
         if (index >= 0) list.splice(index, 1);
       };
     },
-    /** `agents` 给斜杠调用那条路用。 */
+    /** `agents` 给斜杠调用 / 切模式 / 已有 Agent 初始化用。 */
     get(name) {
       if (name === 'agents') {
         return {
           get: (id) => base.__agents?.get(id),
+          list: () => [...(base.__agents?.values() ?? [])],
         };
       }
       return undefined;
@@ -106,7 +119,7 @@ function mount(options = {}) {
     for (const handler of handlers.get(event) ?? []) handler(...args);
   };
 
-  return { registrations, emit, base, effects, skills, when: registrations[0]?.options.when };
+  return { registrations, includes, emit, base, effects, skills, view: includes[0] };
 }
 
 /** 一个够用的假 agent（带可配置的 requestHeader）。 */
@@ -121,7 +134,7 @@ function createAgent(headerTools = []) {
 
 // ─── skill 定义 ────────────────────────────────────────────
 
-test('0.2.0：skill 名是 browser-automation，定义字段齐全且正文写了「按需」', () => {
+test('0.3：skill 名是 browser-automation，定义字段齐全且正文写了「按需」', () => {
   assert.equal(SKILL_NAME, 'browser-automation');
   assert.equal(SKILL_DEFINITION.name, SKILL_NAME);
   assert.equal(SKILL_DEFINITION.source, 'runtime');
@@ -141,68 +154,68 @@ test('0.2.0：skill 名是 browser-automation，定义字段齐全且正文写�
   }
 });
 
-test('0.2.0：apply() 会通过 skills 服务注册 skill 定义', () => {
+test('0.3：apply() 会通过 skills 服务注册 skill 定义', () => {
   const { skills } = mount();
   assert.equal(skills.length, 1, '应注册 1 份 skill');
   assert.equal(skills[0].name, SKILL_NAME);
 });
 
-// ─── 门控行为 ──────────────────────────────────────────────
+// ─── 按需行为 ──────────────────────────────────────────────
 
-test('0.2.0：默认 onDemand 开，22 个工具都带 when', () => {
-  const { registrations } = mount();
+test('0.3：默认 onDemand 开 → include 一层视图，不逐个注册', () => {
+  const { registrations, includes, view } = mount();
+  assert.equal(includes.length, 1, '应 include 恰好一层');
+  assert.equal(registrations.length, 0, '不应再逐个 ctx.tools.register');
   assert.deepEqual(
-    registrations.map((entry) => entry.tool.name),
+    view.getAll().map((tool) => tool.name),
     [...TOOL_NAMES],
-    '注册工具名与 lib/tools.mjs 的构建结果一致',
+    'unscoped 视图列出全部工具（catalog/restriction 可见），顺序与构建结果一致',
   );
-  assert.equal(registrations.length, 22, '应注册 22 个工具');
-  for (const entry of registrations) {
-    assert.equal(typeof entry.options.when, 'function', `${entry.tool.name} 应带 when`);
-  }
+  assert.equal(view.getAll().length, 22, '应有 22 个工具');
 });
 
-test('0.2.0：未加载 skill 时工具不可见；加载后该 agent 放行', () => {
-  const { when, emit } = mount();
-  assert.equal(typeof when, 'function');
+test('0.3：未加载 skill 时工具不可见；加载后该 agent 放行', () => {
+  const { view, emit } = mount();
   const agent = createAgent();
-  assert.equal(when({ agent }), false, '刚开的会话不该看见工具');
+  assert.deepEqual(view.getAll(agent), [], '刚开的会话不该看见工具');
 
   // 模拟模型调用 skill 工具成功。
   emit('tools/result', { name: 'skill', agent, arguments: { name: SKILL_NAME } }, { isError: false });
-  assert.equal(when({ agent }), true, '加载 skill 后应放行');
+  assert.equal(view.getAll(agent).length, 22, '加载 skill 后应放行');
 
-  // 没有 agent 的判定（非 agent 场景）不门控。
-  assert.equal(when({}), true, 'agent 缺省时应放行');
+  // 没有 agent 的查询（catalog / 非会话调用）给全量。
+  assert.equal(view.getAll().length, 22, 'agent 缺省时应给全量');
+  // 另一个 agent 不受影响。
+  assert.deepEqual(view.getAll(createAgent()), [], '别的 agent 不该跟着放行');
 });
 
-test('0.2.0：加载别的 skill 不放行；失败的 skill 调用不放行', () => {
-  const { when, emit } = mount();
+test('0.3：加载别的 skill 不放行；失败的 skill 调用不放行', () => {
+  const { view, emit } = mount();
   const other = createAgent();
   emit('tools/result', { name: 'skill', agent: other, arguments: { name: 'some-other-skill' } }, { isError: false });
-  assert.equal(when({ agent: other }), false, '别的 skill 不该放行');
+  assert.deepEqual(view.getAll(other), [], '别的 skill 不该放行');
 
   const failed = createAgent();
   emit('tools/result', { name: 'skill', agent: failed, arguments: { name: SKILL_NAME } }, { isError: true });
-  assert.equal(when({ agent: failed }), false, '失败的 skill 调用不该放行');
+  assert.deepEqual(view.getAll(failed), [], '失败的 skill 调用不该放行');
 
   // 非 skill 工具的成功调用也不该放行。
   const unrelated = createAgent();
   emit('tools/result', { name: 'browser_status', agent: unrelated, arguments: {} }, { isError: false });
-  assert.equal(when({ agent: unrelated }), false, '别的工具调用不该放行');
+  assert.deepEqual(view.getAll(unrelated), [], '别的工具调用不该放行');
 });
 
-test('0.2.0：用户 /browser-automation 斜杠调用也放行（session/event 路径）', () => {
-  const { when, emit, base } = mount();
-  const agent = createAgent();
+test('0.3：用户 /browser-automation 斜杠调用也放行（session/event 路径）', () => {
+  const { view, emit, base } = mount();
   const session = { id: 'session-slash' };
-  base.__agents.set(session.id, { ...agent, session });
+  const agent = { ...createAgent(), session };
+  base.__agents.set(session.id, agent);
 
   emit('session/event', session, {
     type: 'user/message',
     data: { source: { kind: 'skill-invocation', name: SKILL_NAME } },
   });
-  assert.equal(when({ agent: base.__agents.get(session.id) }), true, '斜杠调用后应放行');
+  assert.equal(view.getAll(agent).length, 22, '斜杠调用后应放行');
 
   // 别的 skill 的斜杠调用不放行。
   const otherSession = { id: 'session-slash-other' };
@@ -212,16 +225,18 @@ test('0.2.0：用户 /browser-automation 斜杠调用也放行（session/event �
     type: 'user/message',
     data: { source: { kind: 'skill-invocation', name: 'someone-else' } },
   });
-  assert.equal(when({ agent: otherAgent }), false, '别的 skill 的斜杠调用不该放行');
+  assert.deepEqual(view.getAll(otherAgent), [], '别的 skill 的斜杠调用不该放行');
 });
 
-test('0.2.0：resume/fork 兜底 —— 请求头里已声明本插件工具则放行', () => {
-  const { when } = mount();
+test('0.3：resume/fork 兜底 —— 请求头里已声明本插件工具则放行', () => {
+  const { view, emit } = mount();
   const resumed = createAgent([{ name: 'browser_snapshot', description: '', parameters: {} }]);
-  assert.equal(when({ agent: resumed }), true, '历史请求头已有声明时应放行');
+  emit('agent/created', { agent: resumed });
+  assert.equal(view.getAll(resumed).length, 22, '历史请求头已有声明时应放行');
 
   const unrelated = createAgent([{ name: 'read_file', description: '', parameters: {} }]);
-  assert.equal(when({ agent: unrelated }), false, '无关工具的声明不该放行');
+  emit('agent/created', { agent: unrelated });
+  assert.deepEqual(view.getAll(unrelated), [], '无关工具的声明不该放行');
 
   // requestHeader 抛错（会话已 dispose）按"未激活"处理，不能抛出去。
   const broken = {
@@ -232,45 +247,54 @@ test('0.2.0：resume/fork 兜底 —— 请求头里已声明本插件工具则�
       },
     },
   };
-  assert.equal(when({ agent: broken }), false, 'requestHeader 抛错时应按未激活处理');
+  emit('agent/created', { agent: broken });
+  assert.deepEqual(view.getAll(broken), [], 'requestHeader 抛错时应按未激活处理');
 });
 
-test('0.2.0：fail-open —— 该模式没有 skill 工具时不门控', () => {
-  const { when } = mount({ skillVisible: false });
-  assert.equal(typeof when, 'function', 'onDemand 开时仍会创建判定函数');
-  assert.equal(when({ agent: createAgent() }), true, '没有 skill 工具的模式应保持常驻');
+test('0.3：fail-open —— 该模式没有 skill 工具时不门控', () => {
+  const { view, emit } = mount({ skillVisible: false });
+  const agent = createAgent();
+  assert.deepEqual(view.getAll(agent), [], '未走过初始化的 agent 默认不可见');
+  emit('agent/created', { agent });
+  assert.equal(view.getAll(agent).length, 22, '没有 skill 工具的模式应保持常驻');
 });
 
-test('0.2.0：onDemand:false 时注册不带 when（老行为）', () => {
-  const { registrations } = mount({ onDemand: false });
+test('0.3：onDemand:false 时逐个常驻注册', () => {
+  const { registrations, includes } = mount({ onDemand: false });
+  assert.equal(includes.length, 0, 'onDemand:false 不应 include 视图层');
   assert.equal(registrations.length, 22);
-  for (const entry of registrations) {
-    assert.equal(entry.options.when, undefined, `${entry.tool.name} 不该带 when`);
-  }
 });
 
-test('0.2.0：slim 工具集只注册 5 个，且同样受门控', () => {
-  const { registrations, emit } = mount({ config: { toolset: 'slim' } });
+test('0.3：slim 工具集只挂 5 个，且同样受门控', () => {
+  const { view, emit } = mount({ config: { toolset: 'slim' } });
   assert.deepEqual(
-    registrations.map((entry) => entry.tool.name),
+    view.getAll().map((tool) => tool.name),
     ['browser_status', 'browser_connect', 'browser_navigate', 'browser_screenshot', 'browser_ping'],
   );
   const agent = createAgent();
-  const when = registrations[0].options.when;
-  assert.equal(when({ agent }), false, 'slim 下也要门控');
+  assert.deepEqual(view.getAll(agent), [], 'slim 下也要门控');
   emit('tools/result', { name: 'skill', agent, arguments: { name: SKILL_NAME } }, { isError: false });
-  assert.equal(when({ agent }), true, 'slim 下加载 skill 后同样放行');
+  assert.equal(view.getAll(agent).length, 5, 'slim 下加载 skill 后同样放行');
+});
+
+test('0.3：切换 preset 后重算（session/event 的 agent-preset/selected）', () => {
+  const minimal = mount({ skillVisible: false });
+  const session = { id: 'session-switch' };
+  const agent = { ...createAgent(), session };
+  minimal.base.__agents.set(session.id, agent);
+  minimal.emit('session/event', session, { type: 'agent-preset/selected', data: { agentPreset: 'minimal' } });
+  assert.equal(minimal.view.getAll(agent).length, 22, '切模式后应重算为 fail-open 全量');
 });
 
 // ─── Config / resolveOptions ───────────────────────────────
 
-test('0.2.0：Config 声明了 onDemand 布尔字段，默认 true', () => {
+test('0.3：Config 声明了 onDemand 布尔字段，默认 true', () => {
   assert.equal(Config.dict.onDemand.type, 'boolean');
   assert.equal(Config.dict.onDemand.meta.default, true);
   assert.equal(Config.dict.onDemand.meta.volatile, true, '与其它可配字段同形：可被配置层覆盖');
 });
 
-test('0.2.0：resolveOptions 的 onDemand 默认 true、显式 false 才关、垃圾值按默认开', () => {
+test('0.3：resolveOptions 的 onDemand 默认 true、显式 false 才关、垃圾值按默认开', () => {
   assert.equal(resolveOptions({}).onDemand, true);
   assert.equal(resolveOptions({ onDemand: true }).onDemand, true);
   assert.equal(resolveOptions({ onDemand: false }).onDemand, false);

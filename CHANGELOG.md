@@ -2,6 +2,26 @@
 
 本文件记录 `dsh-chrome-devtools` 的所有重要变更。
 
+## 0.1.3 — 2026-12-13
+
+### 适配 DSH 0.3.0-rc.1：按需门控改用 AgentToolRegistry 语义
+
+- DSH 0.3.0 的 `tool-registry-roots` 升级移除了 `ctx.tools.register(def, { when })`
+  （以及 `resolve()` / `executable()` / `definitions()` / `schemas()`）：
+  - 新增 `lib/on-demand.mjs`：鸭子类型实现 `get()` / `getAll(scope)` 的「按 Agent 可见」层
+    （`ctx.tools.include(view)` 挂一层），在 `agent/created`、`tools/result`（skill 加载）、
+    `session/event`（斜杠调用 / 切换 preset）上重算并写回该 Agent 的可见集；
+    不 import `@deepseek-ai/*`（第三方插件解析不到）。
+  - 判定只在**事件回调**里求值：运行时 `ToolsService.callRoot()` 禁止根注册表（及其 include 的
+    注册表）在读期间回调 `ctx.tools`，所以 fail-open 判据必须提前算好缓存。
+  - 语义与旧 `when` 一致：skill 加载 / 斜杠调用 / resume 请求头兜底 → 放行；
+    看不到 `skill` 工具的模式 fail-open 常驻；`onDemand: false` 逐个常驻注册；`slim` 同样受控。
+- 测试同步改写（旧 `when` 断言改为视图可见性断言，不删用例）：326 pass。
+- README 与 `lib/config.mjs` 注释改为新机制，不留旧 API 描述。
+- 真实 Loader 验证（0.3.0-rc.1 headless 沙箱，读会话日志的 `request/header.data.header.tools`）：
+  加载 skill 前那一步的工具表 24 个、`browser_*` 0 个；加载 `browser-automation` 后那一步 46 个、
+  `browser_*` 22 个，且 `browser_status` 真实执行返回四方案可用性与当前 scheme。
+
 ## 0.1.2 — 2026-11-26
 
 ### 文档：README 整理为只描述当前版本
