@@ -2,6 +2,27 @@
 
 本文件记录 `dsh-chrome-devtools` 的所有重要变更。
 
+## 0.1.4 — 2026-12-13
+
+### 修复：设置页 RPC 通道 HTTP 500 `admission failed`（0.3.0-rc.1 路由鉴权迁移漏改）
+
+同 `dsh-ssh` 0.9.1 的同一处缺陷：0.3.0-rc.1 把鉴权前移到 `WebRoute.auth`（缺省 `required`），
+由 webServer 在**调用 handler 之前**执行，准入的 `Peer` 作为第三个参数传入；而 handler 里那句
+`connection.admit(req)` 会去读**调用方上下文**的 `connection.authentication`，本插件没 inject 它，
+Cordis 抛 `cannot get property "connection.authentication" without inject`，旧代码把它写成
+HTTP 500 `admission failed: ...`——设置页的浏览器半因此拿不到任何 RPC 结果。
+
+- `lib/settings.mjs`：删除 handler 内的 `connection.admit(req)` 与 401/403 分支（准入已由 webServer
+  前置完成）；路由**显式**声明 `auth: 'required'`；handler 改为 `(req, res, peer)`，非 owner Peer
+  一律 403（这条通道能改浏览器状态，属于管理操作；依据升级指南
+  `v0.2.2-rc.2/connection-page-peer`）；传给业务 handler 的 Peer 改用第三个参数。
+- `test/settings.test.mjs`：mock 的 `connection.admit` 改成一调就抛真实运行时那句话，成功路径断言
+  `admitCalls === 0`；路由断言由「不带 auth」改为 `auth === 'required'`；「未认证 401」用例改为
+  「缺 Peer / 非 owner → 403」两条。326 pass。
+- README 未提及该认证细节，无需改动。
+
+**用户动作**：升级后重启 DSH（Host 半改动）。
+
 ## 0.1.3 — 2026-12-13
 
 ### 适配 DSH 0.3.0-rc.1：按需门控改用 AgentToolRegistry 语义

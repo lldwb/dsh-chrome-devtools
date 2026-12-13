@@ -727,9 +727,14 @@ test('RPC handler 的返回值始终是 { ok, value } 或 { ok, error: { code, m
 /** 假 ctx：记录 inject 的服务、effect 与 webServer.register 收到的路由。 */
 function fakeRpcCtx() {
   const state = { injected: null, effects: 0, registered: null, disposed: 0 };
+  const admitCalls = { count: 0 };
   const rpcCtx = {
     connection: {
-      admit: () => ({ peer: { kind: 'test' } }),
+      // rc.1 起 handler 里不该再调它；一调就抛真实运行时那句话（回归 500）。
+      admit: () => {
+        admitCalls.count += 1;
+        throw new Error('cannot get property "connection.authentication" without inject');
+      },
       rpc: {
         handle: () => {
           throw new Error('prefix 路由可用时不应回退到 rpc.handle');
@@ -756,8 +761,11 @@ function fakeRpcCtx() {
     },
     logger: { debug: () => {}, warn: () => {} },
   };
-  return { ctx, state, rpcCtx };
+  return { ctx, state, rpcCtx, admitCalls };
 }
+
+/** 准入的 owner Peer（浏览器登录拿到的就是它）。 */
+const OWNER_PEER = { principal: { kind: 'owner' } };
 
 test('installRpcChannel 同时 inject connection 与 webServer，并注册 prefix 路由', () => {
   const { ctx, state } = fakeRpcCtx();
@@ -766,10 +774,9 @@ test('installRpcChannel 同时 inject connection 与 webServer，并注册 prefi
   assert.equal(state.effects, 1);
   assert.equal(state.registered.kind, 'prefix');
   assert.equal(state.registered.path, RPC_CHANNEL);
-  // 目标版本 DSH 0.2.2-rc.5 的 WebRoute 没有 auth 字段（master-only 机制，
-  // rc.5 的 register() 会静默忽略）；这里锁住「路由上不携带死配置」，
-  // 准入由 handler 内的 connection.admit 负责。
-  assert.equal('auth' in state.registered, false);
+  // rc.1：鉴权前移到 WebRoute.auth（缺省 required），显式写出来；
+  // handler 内不再调 connection.admit（那会抛 cannot get property）。
+  assert.equal(state.registered.auth, 'required');
   assert.equal(RPC_CHANNEL, '/dsh-chrome-devtools');
   assert.equal(typeof state.registered.handler, 'function');
 });
@@ -816,14 +823,16 @@ function fakeResponse() {
 }
 
 test('prefix 路由返回 Connection 信封：POST /dsh-chrome-devtools/status', async () => {
-  const { ctx, state } = fakeRpcCtx();
+  const { ctx, state, admitCalls } = fakeRpcCtx();
   installRpcChannel(ctx, {}, fakeManager());
   const response = fakeResponse();
   await state.registered.handler(
     fakeRequest({ body: JSON.stringify({ rpcId: 'rpc-1', payload: {} }) }),
     response,
+    OWNER_PEER,
   );
   assert.equal(response.statusCode, 200);
+  assert.equal(admitCalls.count, 0, 'handler 里不该再调 connection.admit（rc.1 会抛 cannot get property）');
   assert.equal(response.headers['content-type'], 'application/json');
   const parsed = JSON.parse(response.body);
   assert.equal(parsed.type, 'server-response');
@@ -832,7 +841,7 @@ test('prefix 路由返回 Connection 信封：POST /dsh-chrome-devtools/status',
   assert.equal(parsed.result.value.connected, true);
 });
 
-test('prefix 路由从 body.method 取端点，并拒绝非 POST / 非法 JSON / 未认证请求', async () => {
+test('prefix 路由从 body.method 取端点，并拒绝非 POST / 非法 JSON / 非 owner Peer', async () => {
   const { ctx, state } = fakeRpcCtx();
   installRpcChannel(ctx, {}, fakeManager());
 
@@ -840,23 +849,25 @@ test('prefix 路由从 body.method 取端点，并拒绝非 POST / 非法 JSON /
   await state.registered.handler(
     fakeRequest({ url: RPC_CHANNEL, body: JSON.stringify({ method: 'disconnect', payload: { closeBrowser: true } }) }),
     viaBody,
+    OWNER_PEER,
   );
   assert.equal(viaBody.statusCode, 200);
   assert.equal(JSON.parse(viaBody.body).result.value.disconnected, true);
 
   const getResponse = fakeResponse();
-  await state.registered.handler(fakeRequest({ method: 'GET' }), getResponse);
+  await state.registered.handler(fakeRequest({ method: 'GET' }), getResponse, OWNER_PEER);
   assert.equal(getResponse.statusCode, 404);
 
   const badJson = fakeResponse();
-  await state.registered.handler(fakeRequest({ body: 'not-json' }), badJson);
+  await state.registered.handler(fakeRequest({ body: 'not-json' }), badJson, OWNER_PEER);
   assert.equal(badJson.statusCode, 400);
 
-  // 未认证：admit 返回 rejection 时应回 401，而不是继续处理请求。
-  const rejecting = fakeRpcCtx();
-  rejecting.rpcCtx.connection.admit = () => ({ rejection: 401 });
-  installRpcChannel(rejecting.ctx, {}, fakeManager());
-  const rejected = fakeResponse();
-  await rejecting.state.registered.handler(fakeRequest(), rejected);
-  assert.equal(rejected.statusCode, 401);
+  // 准入已由 webServer 前置完成；这里只拦「不是 owner」的 Peer（缺 Peer 也算）。
+  const missingPeer = fakeResponse();
+  await state.registered.handler(fakeRequest(), missingPeer);
+  assert.equal(missingPeer.statusCode, 403);
+
+  const foreignPeer = fakeResponse();
+  await state.registered.handler(fakeRequest(), foreignPeer, { principal: { kind: 'remote' } });
+  assert.equal(foreignPeer.statusCode, 403);
 });
