@@ -2,6 +2,20 @@
 
 本文件记录 `dsh-chrome-devtools` 的所有重要变更。
 
+## 0.1.5 — 2026-12-17
+
+### 适配 DSH 0.3.0-rc.3：chat 白名单、cua/computer-use 分工与兼容声明更新
+
+- **chat 预设工具边界**：DSH 0.3.0-rc.3 的 chat 预设用根注册表 `tool-registry-native.allow: [web_search, web_fetch]` 限制工具，`browser_*` 在 chat 中不可见、调用返回 `UNKNOWN_TOOL`。更新 `README.md`、`index.js`、`cordis.patch.yml`、`lib/on-demand.mjs`、`lib/skill-content.md`：区分插件视图层 fail-open（minimal 等）与 chat 的根注册表过滤，补 chat 需切标准等模式的说明。
+- **与运行时 cua / 内置 `computer-use` 技能分工**：rc.3 起 `ui-cua` 默认开启并由原生提供方默认提供 `computer-use` 技能（只约束 cua 工具、操作运行 DSH 的本机）。更新 `README.md`、`lib/skill.mjs` 的 whenToUse、`lib/skill-content.md`：网页/前端调试用 `browser_*`（CDP DOM/console/network/evaluate/多标签/headless/四连接方案）；非网页本机 GUI 用 `cua_run_code` 并先按 `computer-use`；`browser_*` 不是 cua 工具、不需要加载 `computer-use`。同时去掉技能正文中的旧版本号标注，并补测试断言。
+- **过期兼容声明**：README 的“兼容要求：DSH 0.2.2 系列”更新为当前 DSH 0.3.0-rc.3（保留 Node/Chrome 约束），不写历史叙述。
+- **验证**：`node --test` 326 pass；技能正文长度 4442 字符（< 8192）；`devkit_lint`、`check-plugin-locale`、`check-tool-names`、`check-plugin-release` 见提交与发版记录；本轮未安装/未重启宿主（已装仍为 rc.2）。
+
+### 经验教训
+
+- **现象**：插件在 minimal 等无 `skill` 工具的模式下 fail-open，README/注释因此写成“任何模式都能用”；rc.3 chat 同样没有 skill 工具，却被 chat 自己的根注册表 allow 过滤，模型工具表里没有 `browser_*`。**根因**：把插件 `include` 视图层的可见性当成最终模型工具表。**正确做法**：文档用“视图层 fail-open”与“根注册表 allow 过滤”两层表述，并在真实 Loader 分别验证 minimal 与 chat。**反例**：只测插件视图 `view.getAll()` 就断言浏览器工具在所有模式可用。
+- **现象**：`computer-use` 技能默认进入技能目录后，其“任何 cua 工具前先读”与“不要用脚本/Shell 操作界面”容易被误认为 `browser_*` 的前置或远程桌面规则。**根因**：技能文案原先只写“桌面操作类工具”，没有点名 `cua_run_code` 与 `computer-use`，也没有说明 browser_* 不在 cua 工具的约束范围内。**正确做法**：在技能目录 whenToUse 与正文同时写清任务对象分流（网页 CDP vs 非网页本机 GUI）和“不是 cua 工具”。**反例**：为了迎合默认开启的 computer-use 而删除或弱化 browser_* 的独立 CDP 能力说明。
+
 ## 0.1.4 — 2026-12-13
 
 ### 修复：设置页 RPC 通道 HTTP 500 `admission failed`（0.3.0-rc.1 路由鉴权迁移漏改）

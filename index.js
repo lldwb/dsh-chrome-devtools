@@ -19,13 +19,14 @@
  * ## 装配
  *
  * - 工具：`lib/tools.mjs` 的 `buildTools()`，按 `toolset` 过滤后注册到 `ctx.tools`。
- *   行是全局插入的，所以**任何模式的 agent 都能用浏览器工具**。
+ *   行是全局插入的，所以 standard / cordis / ptc / minimal 等模式的 agent 都能用浏览器工具；
+ *   内置 chat 预设的根注册表只允许 web_search / web_fetch，browser_* 在 chat 中不可见、调用返回 UNKNOWN_TOOL。
  * - **按需工具层（0.3.0 起改用 AgentToolRegistry 语义）**：22 个工具默认**不进**模型工具表，
  *   模型加载本插件自带的 `browser-automation` skill 后从下一步出现（`lib/on-demand.mjs`：
  *   工具放进一层 `ctx.tools.include(view)`，按 Agent 重算可见集）。
  *   理由：22 个工具的 schema 约 1.5 万字符，浏览器自动化是「任务需要才用」的情境型能力，
  *   不该出现在每次请求里。`onDemand: false` 回到常驻；没有 `skill` 工具的模式
- *   （`minimal` 等）fail-open，保持常驻。
+ *   （`minimal` 等）在插件视图层 fail-open，保持可见（chat 另由根注册表 allow 过滤）。
  * - 配置：`lib/config.mjs` 的 schemastery `Config`，字段全部 `.volatile()`（设置页可改）。
  * - 设置页：`client.js`（浏览器半）自己画，Host 半用 `settings.configure({auto:false})` 关掉自动页，
  *   并提供 `lib/settings.mjs` 的 RPC 通道。

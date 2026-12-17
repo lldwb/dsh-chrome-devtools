@@ -13,10 +13,13 @@
 #                      `browser-automation` skill 后从**下一个模型步**出现。每请求省下约
 #                      1.5 万字符的 schema。加载方式：模型调 `skill({ name: "browser-automation" })`，
 #                      或用户在输入框里 `/browser-automation`。
-#   onDemand: false  —— 回到老行为：工具常驻，任何会话一开就能看到/调用。
+#   onDemand: false  —— 回到常驻：工具对所有 Agent 可见/可调用。
 #                      改这个字段需要重载插件（重启 dsh）才生效：工具的 `when` 判定在注册时确定。
-#   没有 `skill` 工具的模式（如 minimal）自动 fail-open，工具保持常驻——那些模式没有加载
-#   技能的入口，门控等于把工具永久藏起来。
+#   没有 `skill` 工具的模式（如 minimal）在插件视图层自动 fail-open，工具保持可见——那些模式
+#   没有加载技能的入口，门控等于把工具永久藏起来。
+#   注意这只是插件视图层：内置 chat 预设同样没有 skill 工具，但它的根注册表
+#   tool-registry-native.allow 只允许 web_search / web_fetch，仍会把 browser_* 过滤掉
+#   （chat 中不可见、调用返回 UNKNOWN_TOOL）。
 - insert:
     - id: chrome-devtools
       name: dsh-chrome-devtools

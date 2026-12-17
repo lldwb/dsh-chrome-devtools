@@ -144,8 +144,14 @@ test('0.3：skill 名是 browser-automation，定义字段齐全且正文写了�
   assert.match(SKILL_DEFINITION.description, /点击|截图|console|network/u, 'description 要能强触发');
   assert.ok(SKILL_DEFINITION.whenToUse.length > 20, 'whenToUse 要写清触发条件');
   assert.match(SKILL_DEFINITION.whenToUse, /web_fetch/u, 'whenToUse 要写清什么时候别用');
+  assert.match(SKILL_DEFINITION.whenToUse, /cua_run_code/u, 'whenToUse 要写明非网页 GUI 用 cua_run_code');
+  assert.match(SKILL_DEFINITION.whenToUse, /computer-use/u, 'whenToUse 要写明内置 computer-use 技能的边界');
+  assert.match(SKILL_DEFINITION.whenToUse, /不是 cua 工具/u, 'whenToUse 要说明 browser_* 不是 cua 工具');
   // 施工说明要求正文里必须有这句话（模型据它理解"下一步才出现"）。
   assert.match(SKILL_CONTENT, /工具是按需的/u);
+  assert.match(SKILL_CONTENT, /chat 预设/u);
+  assert.match(SKILL_CONTENT, /UNKNOWN_TOOL/u);
+  assert.match(SKILL_CONTENT, /computer-use/u);
   // 正文超过 8192 会被工具结果修剪器截断（头 4096 + 尾 1024），必须留出余量。
   assert.ok(SKILL_CONTENT.length <= 8192, `正文 ${SKILL_CONTENT.length} 字符，超过 8192 会被截断`);
   // 四种连接方案与主流程都要在正文里。

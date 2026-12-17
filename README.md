@@ -26,8 +26,22 @@
 恢复常驻：把该行 config 的 `onDemand` 设为 `false`（`cordis.patch.yml` 里改，或在 profile 层覆盖该行配置），
 然后**重载插件（重启 dsh）**——可见性视图在插件加载时建立，这个开关不像其它配置那样保存即生效。
 
-边界：没有 `skill` 工具的模式（如 `minimal`）不门控，工具照旧常驻，否则限制可见性等于把工具永久藏起来；
+边界：没有 `skill` 工具的模式（如 `minimal`）在插件视图层不门控、工具照旧可见，否则限制可见性等于把工具永久藏起来；
 判据是该 Agent 自己 scope 的可见集（`ctx.tools.get('skill', agent)`）。`slim` 工具集同样受门控。
+
+内置 `chat` 预设是另一层限制：它的根注册表 `tool-registry-native.allow` 只放行 `web_search` / `web_fetch`，
+会把这些 `browser_*` 工具过滤掉——chat 中工具不可见、调用返回 `UNKNOWN_TOOL`，需要浏览器时请使用标准等模式。
+插件的视图层 fail-open 只管自己的 `include` 层，不等于根注册表放行。
+
+## 与运行时 cua / 内置 `computer-use` 技能的分工
+
+网页与前端调试用本插件的 `browser_*`：它们直接走 Chrome DevTools Protocol，能拿 DOM 可交互元素快照与稳定 CSS selector、
+读 console 与 network、在页面上下文 `browser_evaluate`、管理标签页、支持 headless 与四种连接方案（含复用当前 Chrome 的
+auto-connect）——这些是桌面 GUI 自动化拿不到的独立价值。
+
+操作**非网页的本机 GUI 应用**用运行时的 `cua_run_code`，并先按内置 `computer-use` 技能。`browser_*` 不是 `cua` 工具，
+不需要为它加载 `computer-use`；`computer-use` 的“调用任何 cua 工具前先读”只约束 cua 工具，不适用于本插件。
+DSH 当前默认开启自动电脑操作（`ui-cua`）并由原生提供方默认提供 `computer-use` 技能，两者可以并存、按任务对象选择。
 
 ## 安装
 
@@ -44,8 +58,8 @@ npm install
 # 3) 重启 DeepSeek Harness（Loader 按 URL 缓存模块，改代码/新装插件都要重启）
 ```
 
-装好后「设置 → 插件 → Chrome 浏览器」里出现配置页；任意模式的 agent 都能用一组 `browser_*` 工具
-（默认按需，见上一节）。
+装好后「设置 → 插件 → Chrome 浏览器」里出现配置页；标准 / 创造 / PTC / 极简等模式的 agent 都能用一组 `browser_*` 工具
+（默认按需，见上一节）。内置 `chat` 预设只允许 `web_search` / `web_fetch`，不提供 `browser_*`。
 
 ## 工具
 
@@ -182,6 +196,7 @@ Node 内置的全局 `WebSocket` 构造函数是 `new WebSocket(url, protocols)`
 - 方案 B 依赖 `DevToolsActivePort` 与用户手动允许远程调试，非 Windows/受限环境不一定可用；不可用时用方案 A。
 - 方案 D 无法携带鉴权头（Node 全局 `WebSocket` 的限制），只能连无需鉴权的端点。
 - 工具只能驱动 Chrome / Chromium 系浏览器（CDP），不支持 Firefox / WebKit。
+- 内置 `chat` 预设不提供本插件工具（根注册表只允许 `web_search` / `web_fetch`）；需要浏览器自动化时请使用标准等模式。
 
 ## 安全提示
 
@@ -212,7 +227,7 @@ node test/e2e-cdp.mjs
 契约（设置页 RPC、工具 schema、配置字段）见 `docs/CONTRACT.md`；工具 schema 另有两道独立审计
 （`test/tool-schema.test.mjs` 与 `test/lead-schema-audit.mjs`），两套实现互相钉住。
 
-兼容要求：DSH 0.2.2 系列；Node ≥ 22（用内置 `fetch` 与 `WebSocket`）；方案 B 需要 Chrome ≥ 144。
+兼容要求：DSH 0.3.0-rc.3；Node ≥ 22（用内置 `fetch` 与 `WebSocket`）；方案 B 需要 Chrome ≥ 144。
 
 ## 仓库
 
